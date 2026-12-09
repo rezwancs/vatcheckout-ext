@@ -326,7 +326,7 @@ function Extension() {
               )}
 
               <s-text type="small">
-                These details are required before you can complete your order.
+              Required details:
               </s-text>
 
               <s-text-field
