@@ -368,7 +368,8 @@ function Extension() {
       {isNo && (
         <s-stack gap="base">
           <s-banner heading="We will contact you" tone="warning">
-            Payment stays blocked here. Tap the button below to send your details — this does not finish checkout automatically.
+            As you have indicated that you do not qualify for VAT relief, we will need to process your order offline. A member of our team will be in touch shortly with your VAT invoice and a secure payment link.
+            If you have any questions, please call us on 0808 175 4199.
           </s-banner>
           {contactUrl ? (
             <s-button href={contactUrl} target="_blank" variant="primary">
