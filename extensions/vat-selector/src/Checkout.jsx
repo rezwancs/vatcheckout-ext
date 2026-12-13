@@ -35,6 +35,32 @@ const CONDITIONS = [
   "Other",
 ];
 
+const REASON_OPTIONS = [
+  {
+    value: "yes_self",
+    label:
+      "Yes - The goods are for me, and I have a medical condition or disability.",
+  },
+  {
+    value: "yes_else",
+    label:
+      "Yes - The goods are for someone else with a medical condition or disability.",
+  },
+  {
+    value: "yes_charity",
+    label: "Yes - The goods are being paid for by a registered charity.",
+  },
+  {
+    value: "no_health",
+    label:
+      "No - The goods are for someone without a long-term illness or disability.",
+  },
+  {
+    value: "no_business",
+    label: "No - The goods are being paid for by a business.",
+  },
+];
+
 export default async () => {
   render(<Extension />, document.body);
 };
@@ -58,6 +84,10 @@ async function clearAttribute(key) {
   });
 }
 
+function needsEligibleName(reason) {
+  return reason === "yes_else" || reason === "yes_charity";
+}
+
 function getBlockMessage(reason, name, condition) {
   if (!reason) {
     return "Please complete the VAT Relief Form to continue.";
@@ -67,8 +97,13 @@ function getBlockMessage(reason, name, condition) {
     return 'Online payment isn\'t available without a VAT relief declaration. Use "Continue — we will contact you", or select Yes and complete the declaration.';
   }
 
-  if (reason.startsWith("yes") && (!name.trim() || !condition)) {
-    return "Please enter the eligible person name and select a condition to continue.";
+  if (reason.startsWith("yes")) {
+    const nameRequired = needsEligibleName(reason);
+    if ((nameRequired && !name.trim()) || !condition) {
+      return nameRequired
+        ? "Please enter the eligible person name and select a condition to continue."
+        : "Please select a condition to continue.";
+    }
   }
 
   return "";
@@ -119,9 +154,8 @@ function Extension() {
   const canUpdateAttributes =
     shopify.instructions.value.attributes.canUpdateAttributes;
 
-  const [selectedValues, setSelectedValues] = useState(() => {
-    const reason = getAttributeValue(ATTR_REASON);
-    return [reason || DEFAULT_REASON];
+  const [selectedReason, setSelectedReason] = useState(() => {
+    return getAttributeValue(ATTR_REASON) || DEFAULT_REASON;
   });
   const [eligibleName, setEligibleName] = useState(() =>
     getAttributeValue(ATTR_NAME)
@@ -130,6 +164,7 @@ function Extension() {
     getAttributeValue(ATTR_CONDITION)
   );
   const [contactUrl, setContactUrl] = useState("");
+  const [panelKey, setPanelKey] = useState(0);
   const nameTimerRef = useRef(null);
   const declarationRef = useRef({
     reason: "",
@@ -137,10 +172,10 @@ function Extension() {
     condition: "",
   });
 
-  const selectedReason = selectedValues[0] ?? DEFAULT_REASON;
   const isYes = selectedReason.startsWith("yes");
   const isNo = selectedReason.startsWith("no");
-  const nameMissing = !eligibleName.trim();
+  const showEligibleName = needsEligibleName(selectedReason);
+  const nameMissing = showEligibleName && !eligibleName.trim();
   const conditionMissing = !condition;
   const declarationIncomplete = isYes && (nameMissing || conditionMissing);
   const blockMessage = getBlockMessage(
@@ -164,7 +199,7 @@ function Extension() {
 
     const existingReason = getAttributeValue(ATTR_REASON);
     if (!existingReason) {
-      setSelectedValues([DEFAULT_REASON]);
+      setSelectedReason(DEFAULT_REASON);
       void setAttribute(ATTR_REASON, DEFAULT_REASON).catch((err) => {
         console.error("Error setting default VAT relief reason:", err);
       });
@@ -234,16 +269,16 @@ function Extension() {
     );
   }
 
-  const handleReasonChange = async (e) => {
-    const values = e.currentTarget.values;
-    setSelectedValues(values);
-
-    const selectedValue = values.length > 0 ? values[0] : "";
+  const applyReasonChange = async (selectedValue) => {
+    const nextReason = String(selectedValue || DEFAULT_REASON).trim();
+    // Always bump key so Yes-variant swaps fully remount web components
+    setPanelKey((key) => key + 1);
+    setSelectedReason(nextReason);
 
     try {
-      await setAttribute(ATTR_REASON, selectedValue);
+      await setAttribute(ATTR_REASON, nextReason);
 
-      if (!selectedValue.startsWith("yes")) {
+      if (!nextReason.startsWith("yes")) {
         if (nameTimerRef.current) {
           clearTimeout(nameTimerRef.current);
           nameTimerRef.current = null;
@@ -254,6 +289,14 @@ function Extension() {
           clearAttribute(ATTR_NAME),
           clearAttribute(ATTR_CONDITION),
         ]);
+      } else if (nextReason === "yes_self") {
+        // Name comes from order details — clear any previously typed eligible name
+        if (nameTimerRef.current) {
+          clearTimeout(nameTimerRef.current);
+          nameTimerRef.current = null;
+        }
+        setEligibleName("");
+        await clearAttribute(ATTR_NAME);
       }
     } catch (err) {
       console.error("Error updating VAT relief reason:", err);
@@ -291,82 +334,48 @@ function Extension() {
   return (
     <s-stack gap="base">
       <s-heading>VAT Relief Form</s-heading>
+
       <s-text>Claim VAT Relief?</s-text>
 
       <s-choice-list
         name="vat-relief"
-        values={selectedValues}
-        onChange={handleReasonChange}
+        values={[selectedReason]}
+        onChange={(e) => {
+          const next = Array.from(e.currentTarget.values ?? [])[0] || "";
+          void applyReasonChange(next);
+        }}
+        onInput={(e) => {
+          const next = Array.from(e.currentTarget.values ?? [])[0] || "";
+          void applyReasonChange(next);
+        }}
       >
-        <s-choice value="yes_self">
-          Yes - The goods are for me, and I have a medical condition or disability.
-        </s-choice>
-        <s-choice value="yes_else">
-          Yes - The goods are for someone else with a medical condition or disability.
-        </s-choice>
-        <s-choice value="yes_charity">
-          Yes - The goods are being paid for by a registered charity.
-        </s-choice>
-        <s-choice value="no_health">
-          No - The goods are for someone without a long-term illness or disability.
-        </s-choice>
-        <s-choice value="no_business">
-          No - The goods are being paid for by a business.
-        </s-choice>
+        {REASON_OPTIONS.map((option) => (
+          <s-choice
+            key={option.value}
+            value={option.value}
+            selected={selectedReason === option.value}
+          >
+            {option.label}
+          </s-choice>
+        ))}
       </s-choice-list>
 
-      {isYes && (
-        <s-section heading="VAT relief declaration">
-          <s-box padding="base" border="base" borderRadius="base">
-            <s-stack gap="base">
-              {declarationIncomplete && (
-                <s-banner heading="Required to continue" tone="warning">
-                  Enter the eligible person’s name and select a condition to unlock payment.
-                </s-banner>
-              )}
+      {isYes ? (
+        <YesDeclarationPanel
+          key={`yes-panel-${selectedReason}-${panelKey}`}
+          showEligibleName={showEligibleName}
+          declarationIncomplete={declarationIncomplete}
+          eligibleName={eligibleName}
+          nameMissing={nameMissing}
+          condition={condition}
+          conditionMissing={conditionMissing}
+          onNameInput={handleNameInput}
+          onConditionChange={handleConditionChange}
+        />
+      ) : null}
 
-              <s-text type="small">
-              Required details:
-              </s-text>
-
-              <s-text-field
-                label="Eligible person name *"
-                name="vat-relief-eligible-name"
-                value={eligibleName}
-                onInput={handleNameInput}
-                autocomplete="name"
-                required
-                error={
-                  nameMissing
-                    ? "Enter the eligible person’s name"
-                    : undefined
-                }
-              />
-
-              <s-select
-                label="Condition *"
-                name="vat-relief-condition"
-                value={condition}
-                onChange={handleConditionChange}
-                required
-                error={
-                  conditionMissing ? "Select a condition" : undefined
-                }
-              >
-                <s-option value="">Select a condition</s-option>
-                {CONDITIONS.map((item) => (
-                  <s-option key={item} value={item}>
-                    {item}
-                  </s-option>
-                ))}
-              </s-select>
-            </s-stack>
-          </s-box>
-        </s-section>
-      )}
-
-      {isNo && (
-        <s-stack gap="base">
+      {isNo ? (
+        <s-stack key={`no-panel-${selectedReason}-${panelKey}`} gap="base">
           <s-banner heading="We will contact you" tone="warning">
             As you have indicated that you do not qualify for VAT relief, we will need to process your order offline. A member of our team will be in touch shortly with your VAT invoice and a secure payment link.
             If you have any questions, please call us on 0808 175 4199.
@@ -381,13 +390,72 @@ function Extension() {
             </s-banner>
           )}
         </s-stack>
-      )}
+      ) : null}
 
-      {isBlocked && !isNo && !declarationIncomplete && (
+      {isBlocked && !isNo && !declarationIncomplete ? (
         <s-banner heading="Checkout blocked" tone="critical">
           {blockMessage}
         </s-banner>
-      )}
+      ) : null}
     </s-stack>
+  );
+}
+
+function YesDeclarationPanel({
+  showEligibleName,
+  declarationIncomplete,
+  eligibleName,
+  nameMissing,
+  condition,
+  conditionMissing,
+  onNameInput,
+  onConditionChange,
+}) {
+  return (
+    <s-section heading="VAT relief declaration">
+      <s-box padding="base" border="base" borderRadius="base">
+        <s-stack gap="base">
+          {declarationIncomplete ? (
+            <s-banner heading="Required to continue" tone="warning">
+              {showEligibleName
+                ? "Enter the eligible person’s name and select a condition to unlock payment."
+                : "Select a condition to unlock payment."}
+            </s-banner>
+          ) : null}
+
+          <s-text type="small">Required details:</s-text>
+
+          {showEligibleName ? (
+            <s-text-field
+              label="Eligible person name *"
+              name="vat-relief-eligible-name"
+              value={eligibleName}
+              onInput={onNameInput}
+              autocomplete="name"
+              required
+              error={
+                nameMissing ? "Enter the eligible person’s name" : undefined
+              }
+            />
+          ) : null}
+
+          <s-select
+            label="Condition *"
+            name="vat-relief-condition"
+            value={condition}
+            onChange={onConditionChange}
+            required
+            error={conditionMissing ? "Select a condition" : undefined}
+          >
+            <s-option value="">Select a condition</s-option>
+            {CONDITIONS.map((item) => (
+              <s-option key={item} value={item}>
+                {item}
+              </s-option>
+            ))}
+          </s-select>
+        </s-stack>
+      </s-box>
+    </s-section>
   );
 }

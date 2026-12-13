@@ -50,12 +50,18 @@ export function cartValidationsGenerateRun(
         "Online payment isn't available without a VAT relief declaration. Select Yes and enter the eligible person name and condition, or continue so we can contact you."
       )
     );
-  } else if (reason.startsWith("yes") && (!eligibleName || !condition)) {
-    errors.push(
-      declarationError(
-        "Please enter the eligible person name and select a condition to continue."
-      )
-    );
+  } else if (reason.startsWith("yes")) {
+    const nameRequired =
+      reason === "yes_else" || reason === "yes_charity";
+    if ((nameRequired && !eligibleName) || !condition) {
+      errors.push(
+        declarationError(
+          nameRequired
+            ? "Please enter the eligible person name and select a condition to continue."
+            : "Please select a condition to continue."
+        )
+      );
+    }
   }
 
   return {
